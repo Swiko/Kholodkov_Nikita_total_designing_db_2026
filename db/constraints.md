@@ -1,107 +1,119 @@
-# Обоснование ограничений схемы kholodkov_food
+# Обоснование ограничений
 
-## Ограничения по таблицам
+## Enum-типы
 
-### address
-* `address_id` — `PRIMARY KEY`, `DEFAULT exts.uuid_generate_v4()` (BR-11.1, BR-11.2): суррогатный идентификатор адреса.
-* `street` — `NOT NULL`, `CHECK (trim(street) <> '')` (BR-2.1, BR-2.4): улица обязательна и не может быть пустой строкой.
-* `house_number` — `NOT NULL`, `CHECK (trim(house_number) <> '')` (BR-2.1, BR-2.4): номер дома обязателен.
-* `apartment_office` — `NULL`, `CHECK (apartment_office is null or trim(apartment_office) <> '')` (BR-2.2): необязательное поле для частных домов, но при заполнении не допускает пробелы.
+| Тип | Значения | BR |
+|---|---|---|
+| `restaurant_status` | `'активен'`, `'неактивен'` | BR-4.3 |
+| `product_status` | `'доступно'`, `'нет_в_наличии'`, `'архив'` | BR-5.5 |
+| `courier_status` | `'свободен'`, `'занят'`, `'на_доставке'`, `'уволен'` | BR-6.2 |
+| `order_status` | `'создан'`, `'готовится'`, `'в_доставке'`, `'доставлен'`, `'отменён'` | BR-7.7 |
+| `order_pay_status` | `'ожидает'`, `'оплачен'`, `'ошибка'` | BR-7.9 |
+| `payment_status` | `'успех'`, `'ошибка'`, `'в_обработке'` | BR-8.2 |
+| `payment_type` | `'карта'`, `'наличные'`, `'безнал'` | BR-8.2 |
+| `review_entity_type` | `'блюдо'`, `'ресторан'`, `'заказ'` | BR-9.1 |
 
-### client
-* `client_id` — `PRIMARY KEY`, `DEFAULT exts.uuid_generate_v4()` (BR-11.1, BR-11.2): уникальный идентификатор клиента.
-* `login` — `NOT NULL`, `UNIQUE` (`unq_client_login`), `CHECK (trim(login) <> '')` (BR-1.1, BR-1.2, BR-1.5): уникальный непустой логин.
-* `password` — `NOT NULL`, `CHECK (length(password) = 32)` (BR-1.1, BR-1.3): фиксированная длина для хранения MD5-хэша.
-* `phone_number` — `NOT NULL`, `UNIQUE` (`unq_client_phone`), `CHECK (phone_number ~ '^\+7[0-9]{10}$')` (BR-1.1, BR-1.2, BR-1.4): уникальный номер в российском формате.
+## 1НФ / нормализация
 
-### client_address
-* `(client_id, address_id)` — `PRIMARY KEY` (BR-2.5): исключает дублирование связки клиент-адрес.
-* `client_id` — `FOREIGN KEY` на `client(client_id) ON DELETE CASCADE` (BR-11.3, BR-11.4): при удалении клиента удаляются его привязки к адресам.
-* `address_id` — `FOREIGN KEY` на `address(address_id) ON DELETE RESTRICT` (BR-2.6, BR-11.4): запрещает удаление используемого адреса.
+Таблицы приведены не ниже 3НФ (FOOD-101):
 
-### restaurant
-* `restaurant_id` — `PRIMARY KEY`, `DEFAULT exts.uuid_generate_v4()` (BR-11.1, BR-11.2): идентификатор ресторана.
-* `restaurant_name` — `NOT NULL`, `CHECK (trim(restaurant_name) <> '')` (BR-3.1): название заведения обязательно.
-* `address_id` — `NOT NULL`, `UNIQUE` (`unq_restaurant_addr`), `FOREIGN KEY` на `address(address_id) ON DELETE RESTRICT` (BR-3.2, BR-3.3): у каждого ресторана свой уникальный адрес.
-* `description`, `company_details` — `NOT NULL` (BR-3.1): обязательные реквизиты и описание.
-* `work_start`, `work_end` — `NOT NULL`, `CHECK (work_end > work_start)` (`ck_restaurant_hours`) (BR-3.1, BR-3.4): время закрытия строго позже времени открытия в пределах суток.
-* `rating` — `NULL`, `CHECK (rating is null or rating between 0 and 5)` (`ck_restaurant_rating`) (BR-3.5, BR-3.6): до первых отзывов рейтинг отсутствует, далее от 0 до 5.
-* `status` — `restaurant_status NOT NULL DEFAULT 'активен'` (BR-3.7): по умолчанию новый ресторан активен.
+- **courier**: составной атрибут ФИО разнесён на `last_name`, `first_name`, `middle_name` (BR-6.1). Все части обязательны.
+- **restaurant**: составной атрибут «реквизиты» разнесён на `inn`, `ogrn`, `bank_account` (BR-4.5). Это разные атомарные значения, а не одна текстовая строка.
+- `address` вынесен отдельно; `client_address` — связь M:N; `order_structure` — позиции заказа. Повторяющихся групп нет.
+- `payment` хранит одну попытку оплаты; `review` — один отзыв на объект в рамках заказа.
 
-### courier
-* `courier_id` — `PRIMARY KEY`, `DEFAULT exts.uuid_generate_v4()` (BR-11.1, BR-11.2): идентификатор курьера.
-* `last_name`, `first_name` — `NOT NULL`, `CHECK (trim(...) <> '')` (BR-6.1, 1НФ): ФИО приведено к первой нормальной форме (разбито на атомарные атрибуты).
-* `middle_name` — `NULL`, `CHECK (middle_name is null or trim(middle_name) <> '')` (BR-6.1): отчество может отсутствовать.
-* `phone_number` — `NOT NULL`, `UNIQUE` (`unq_courier_phone`), `CHECK (phone_number ~ '^\+7[0-9]{10}$')` (BR-6.2): уникальный телефон курьера.
-* `status` — `courier_status NOT NULL DEFAULT 'свободен'` (BR-6.3): начальный статус при найме.
-* `hire_date` — `NOT NULL` (BR-6.1): дата приёма на работу обязательна.
-* `dismissal_date` — `NULL`, `CHECK (dismissal_date is null or dismissal_date >= hire_date)` (`ck_courier_dates`), `CHECK (status <> 'уволен' or dismissal_date is not null)` (`ck_courier_dismissal`) (BR-6.4): дата увольнения не раньше даты найма и обязательна для уволенных.
-* `coefficient` — `numeric(2,1) NOT NULL DEFAULT 0.1`, `CHECK (coefficient between 0.1 and 0.5)` (`ck_courier_coeff`) (BR-6.5, BR-10.3): стартовый коэффициент 0.1 и допустимый диапазон выплат.
+## CHECK-ограничения
 
-### courier_pay
-* `(year, month, courier_id)` — `PRIMARY KEY` (BR-10.4): не более одной записи начисления на курьера в месяц.
-* `courier_id` — `FOREIGN KEY` на `courier(courier_id) ON DELETE RESTRICT` (BR-11.4): сохранение истории выплат.
-* `year` — `NOT NULL`, `CHECK (year >= 2000)` (`ck_cp_year`) (BR-10.5): корректный год расчёта.
-* `month` — `NOT NULL`, `CHECK (month between 1 and 12)` (`ck_cp_month`) (BR-10.5): номер месяца от 1 до 12.
-* `amount` — `numeric(12,2) NOT NULL`, `CHECK (amount >= 0)` (`ck_cp_amount`) (BR-10.6): сумма к выплате не бывает отрицательной.
-* `coefficient_used` — `numeric(2,1) NOT NULL`, `CHECK (coefficient_used between 0.1 and 0.5)` (`ck_cp_coeff`) (BR-10.3, BR-10.6): фиксация коэффициента, по которому считалась выплата.
+| Таблица | Столбец | Условие | BR | Обоснование |
+|---|---|---|---|---|
+| `address` | `street` | `trim(street) <> ''` | BR-3.1, BR-11.3 | Улица обязательна и не пустая. |
+| `address` | `house_number` | `trim(house_number) <> ''` | BR-3.1, BR-11.3 | Номер дома обязателен. |
+| `address` | `apartment_office` | `null or trim <> ''` | BR-3.2, BR-11.3 | Квартира/офис необязательна, но не пустая строка. |
+| `courier` | `last_name`, `first_name`, `middle_name` | `trim <> ''` | BR-6.1, BR-11.3 | Части ФИО обязательны. |
+| `courier` | `phone_number` | `~ '^\+7[0-9]{10}$'` | BR-6.1 | Единый формат телефона. |
+| `courier` | `dismissal_date` + `status` | комплексный CHECK | BR-6.3 | Уволенный обязан иметь дату ≥ hire_date; работающий — без даты. |
+| `courier` | `coefficient` | `between 0.1 and 0.5` | BR-6.4 | Диапазон коэффициента. |
+| `client` | `login` | `trim <> ''` | BR-2.1 | Логин обязателен. |
+| `client` | `password` | `~ '^[0-9a-f]{32}$'` | BR-2.3 | MD5-хеш. |
+| `client` | `phone_number` | `~ '^\+7[0-9]{10}$'` | BR-2.1 | Формат телефона. |
+| `restaurant` | `inn` | `~ '^[0-9]{10,12}$'` | BR-4.5 | ИНН 10 или 12 цифр. |
+| `restaurant` | `ogrn` | `~ '^[0-9]{13,15}$'` | BR-4.5 | ОГРН 13 или 15 цифр. |
+| `restaurant` | `bank_account` | `~ '^[0-9]{20}$'` | BR-4.5 | Расчётный счёт 20 цифр. |
+| `restaurant` | `work_end` | `> work_start` | BR-4.4 | Время закрытия позже открытия. |
+| `restaurant` | `rating` | `null or between 0 and 5` | BR-4.2 | Рейтинг 0–5. |
+| `product` | `price` | `>= 0` | BR-5.3 | Цена неотрицательна. |
+| `product` | `rating` | `null or between 0 and 5` | BR-5.4 | Рейтинг 0–5. |
+| `"order"` | `order_amount` | `> 0` | BR-7.* | Сумма блюд положительна. |
+| `"order"` | `total_amount` | `>= 1000` | BR-1.8, BR-7.11 | Минимальная сумма заказа. |
+| `"order"` | `delivery_timestamp` + `status` | комплексный CHECK | BR-7.8 | Дата доставки только при статусе «доставлен». |
+| `order_structure` | `quantity` | `> 0` | BR-7.13 | Количество строго положительно. |
+| `payment` | `amount` | `>= 1000` | BR-8.3 | Не меньше минимального заказа. |
+| `payment` | `transaction_id` | `trim <> ''` | BR-8.4 | Внешний ID обязателен. |
+| `review` | `rating` | `between 1 and 5` | BR-9.6 | Оценка 1–5. |
+| `review` | `description` | `trim <> ''` | BR-9.3 | Текст отзыва обязателен. |
+| `courier_pay` | `year` | `>= 2000` | BR-10.* | Разумный диапазон. |
+| `courier_pay` | `month` | `between 1 and 12` | BR-10.* | Корректный месяц. |
+| `courier_pay` | `amount` | `>= 0` | BR-10.* | Сумма неотрицательна. |
+| `courier_pay` | `coefficient_used` | `between 0.1 and 0.5` | BR-6.4, BR-10.* | Коэффициент в диапазоне. |
 
-### product_category
-* `product_category_id` — `PRIMARY KEY`, `DEFAULT exts.uuid_generate_v4()` (BR-11.1, BR-11.2): идентификатор категории.
-* `product_category_name` — `NOT NULL`, `UNIQUE` (`unq_category_name`), `CHECK (trim(product_category_name) <> '')` (BR-4.1, BR-4.2): уникальное непустое название категории.
+`commission` и `total_amount` — **generated always as stored** (BR-1.4): комиссия всегда 10 %, total = order_amount + commission. Это декларативно и не допускает рассогласования.
 
-### product
-* `product_id` — `PRIMARY KEY`, `DEFAULT exts.uuid_generate_v4()` (BR-11.1, BR-11.2): идентификатор блюда.
-* `product_name` — `NOT NULL`, `CHECK (trim(product_name) <> '')` (BR-5.1): обязательное название блюда.
-* `product_category_id` — `NOT NULL`, `FOREIGN KEY` на `product_category` `ON DELETE RESTRICT` (BR-4.3, BR-5.1): запрет удаления категории с блюдами.
-* `restaurant_id` — `NOT NULL`, `FOREIGN KEY` на `restaurant` `ON DELETE RESTRICT` (BR-5.1, BR-5.2): привязка блюда к конкретному ресторану.
-* `price` — `numeric(10,2) NOT NULL`, `CHECK (price >= 0)` (`ck_product_price`) (BR-5.1, BR-5.3): цена неотрицательна.
-* `photo_url` — `NULL` (BR-5.4): ссылка на фото необязательна.
-* `rating` — `NULL`, `CHECK (rating is null or rating between 0 and 5)` (`ck_product_rating`) (BR-5.5, BR-5.6): рейтинг от 0 до 5 или `NULL` без отзывов.
-* `status` — `product_status NOT NULL DEFAULT 'доступно'` (BR-5.7): новый товар по умолчанию доступен.
-* `description` — `NOT NULL` (BR-5.1): описание блюда обязательно.
+## UNIQUE
 
-### order
-* `order_id` — `PRIMARY KEY`, `DEFAULT exts.uuid_generate_v4()` (BR-11.1, BR-11.2): идентификатор заказа.
-* `courier_id`, `client_id`, `address_id`, `restaurant_id` — `NOT NULL`, `FOREIGN KEY` `ON DELETE RESTRICT` (BR-7.1, BR-11.4): обязательные ссылки на участников заказа.
-* `(client_id, address_id)` — составной `FOREIGN KEY` на `client_address(client_id, address_id)` (`fk_order_client_addr`) (BR-7.4): гарантирует, что доставка оформлена только на адрес, привязанный к данному клиенту.
-* `order_timestamp` — `timestamp NOT NULL DEFAULT localtimestamp` (BR-7.5): время создания заказа без часового пояса.
-* `delivery_timestamp` — `NULL`, `CHECK (delivery_timestamp is null or delivery_timestamp >= order_timestamp)` (`ck_order_deliv_ts`) (BR-7.6): доставка не может произойти раньше оформления заказа.
-* `order_amount` — `numeric(12,2) NOT NULL`, `CHECK (order_amount > 0)` (`ck_order_amount`) (BR-7.1): стоимость блюд больше нуля.
-* `commission` — `numeric(12,2) NOT NULL`, `CHECK (commission = round(order_amount * 0.10, 2))` (`ck_order_comm`) (BR-7.7): комиссия строго 10% от суммы блюд.
-* `total_amount` — `numeric(12,2) NOT NULL`, `CHECK (total_amount >= 1000 and total_amount = round(order_amount + commission, 2))` (`ck_order_total`) (BR-7.8, BR-7.9): минимальная сумма заказа 1000 руб., итог равен сумме заказа и комиссии.
-* `status` — `order_status NOT NULL DEFAULT 'создан'` (BR-7.10): начальный статус заказа.
-* `pay_status` — `order_pay_status NOT NULL DEFAULT 'ожидает'` (BR-7.11): начальный статус оплаты.
-* `description` — `text NOT NULL DEFAULT ''` (BR-7.1): комментарий к заказу.
+| Таблица | Столбцы | BR | Обоснование |
+|---|---|---|---|
+| `client` | `login` | BR-2.2 | Уникальный логин. |
+| `client` | `phone_number` | BR-2.2 | Уникальный телефон. |
+| `courier` | `phone_number` | BR-6.1 | Уникальный телефон курьера. |
+| `restaurant` | `address_id` | BR-3.3 | Один адрес — не более одного ресторана. |
+| `product_category` | `product_category_name` | BR-5.7 | Уникальное название категории. |
+| `payment` | `transaction_id` | BR-8.4 | Уникальный ID транзакции шлюза. |
+| `payment` | `order_id WHERE status = 'успех'` (partial) | BR-8.1 | Не более одной успешной оплаты на заказ. |
+| `review` | `(order_id, entity_type, entity_id)` | BR-9.5 | Один отзыв на объект в рамках заказа. |
+| `"order"` | `(order_id, client_id)` | BR-9.2 | Технический ключ для составного FK из review. |
 
-### order_structure
-* `(order_id, product_id)` — `PRIMARY KEY` (BR-7.12): одно блюдо встречается в позиции заказа один раз.
-* `order_id` — `FOREIGN KEY` на `"order"(order_id) ON DELETE CASCADE` (BR-11.3): при удалении заказа удаляется его состав.
-* `product_id` — `FOREIGN KEY` на `product(product_id) ON DELETE RESTRICT` (BR-11.4): нельзя удалить блюдо, попавшее в заказы.
-* `quantity` — `numeric(8,2) NOT NULL`, `CHECK (quantity > 0)` (`ck_os_qty`) (BR-7.13): количество позиций строго больше нуля.
-* Триггер `trg_order_structure_rest` (BR-7.3): проверяет перед вставкой/обновлением, что `restaurant_id` блюда совпадает с `restaurant_id` самого заказа.
+## FOREIGN KEY
 
-### payment
-* `payment_id` — `PRIMARY KEY`, `DEFAULT exts.uuid_generate_v4()` (BR-11.1, BR-11.2): идентификатор платежа.
-* `order_id` — `NOT NULL`, `FOREIGN KEY` на `"order"(order_id) ON DELETE RESTRICT` (BR-8.1, BR-11.4): привязка платежа к заказу.
-* `payment_type` — `payment_type NOT NULL` (BR-8.2): способ оплаты.
-* `amount` — `numeric(12,2) NOT NULL`, `CHECK (amount >= 1000)` (`ck_payment_amount`) (BR-8.3): сумма платежа не меньше минимального заказа.
-* `transaction_id` — `varchar(100) NOT NULL`, `UNIQUE` (`unq_payment_tx`), `CHECK (trim(transaction_id) <> '')` (BR-8.4): уникальный номер транзакции шлюза.
-* `payment_timestamp` — `timestamp NOT NULL DEFAULT localtimestamp` (BR-8.5): время проведения платежа.
-* `status` — `payment_status NOT NULL` (BR-8.6): статус транзакции.
-* Частичный индекс `unq_payment_one_success` (`UNIQUE (order_id) WHERE status = 'успех'`) (BR-8.1): разрешает несколько неудачных попыток, но не более одной успешной оплаты на заказ.
+| Таблица | Столбец | Ссылка | BR | Обоснование |
+|---|---|---|---|---|
+| `client_address` | `client_id` | `client` | BR-2.4 | Связь с клиентом. |
+| `client_address` | `address_id` | `address` | BR-2.4 | Связь с адресом. |
+| `restaurant` | `address_id` | `address` | BR-3.3 | Адрес ресторана. |
+| `product` | `product_category_id` | `product_category` | BR-5.1 | Категория блюда. |
+| `product` | `restaurant_id` | `restaurant` | BR-5.1 | Ресторан блюда. |
+| `"order"` | `courier_id` | `courier` | BR-7.* | Курьер заказа. |
+| `"order"` | `client_id` | `client` | BR-7.2 | Клиент заказа. |
+| `"order"` | `address_id` | `address` | BR-7.4 | Адрес доставки. |
+| `"order"` | `restaurant_id` | `restaurant` | BR-7.2 | Ресторан заказа. |
+| `"order"` | `(client_id, address_id)` | `client_address` | BR-7.4 | Адрес принадлежит клиенту. |
+| `order_structure` | `order_id` | `"order"` | BR-7.12 | Позиция заказа. |
+| `order_structure` | `product_id` | `product` | BR-7.12 | Блюдо в позиции. |
+| `payment` | `order_id` | `"order"` | BR-8.1 | Платёж привязан к заказу. |
+| `review` | `client_id` | `client` | BR-9.1 | Автор отзыва. |
+| `review` | `order_id` | `"order"` | BR-9.2 | Заказ отзыва. |
+| `review` | `(client_id, order_id)` | `"order"(client_id, order_id)` | BR-9.2 | Автор — клиент этого заказа. |
+| `courier_pay` | `courier_id` | `courier` | BR-10.* | Выплата курьеру. |
 
-### review
-* `review_id` — `PRIMARY KEY`, `DEFAULT exts.uuid_generate_v4()` (BR-11.1, BR-11.2): идентификатор отзыва.
-* `client_id` — `NOT NULL`, `FOREIGN KEY` на `client(client_id) ON DELETE RESTRICT` (BR-9.1, BR-11.4): автор отзыва.
-* `order_id` — `NOT NULL`, `FOREIGN KEY` на `"order"(order_id) ON DELETE RESTRICT` (BR-9.2, BR-11.4): заказ, в рамках которого оставлен отзыв.
-* `entity_id` — `uuid NOT NULL`, `entity_type` — `review_entity_type NOT NULL` (BR-9.3): полиморфная ссылка на блюдо, ресторан или заказ.
-* `(order_id, entity_type, entity_id)` — `UNIQUE` (`unq_review_per_entity`) (BR-9.5): по одному заказу можно оставить только один отзыв на каждый конкретный объект.
-* `rating` — `numeric(2,1) NOT NULL`, `CHECK (rating between 1 and 5)` (`ck_review_rating`) (BR-9.6): оценка от 1 до 5.
-* `description` — `NOT NULL` (BR-9.1): текст отзыва обязателен.
-* `photo_url` — `NULL` (BR-9.7): фото к отзыву необязательно.
+## Триггеры (межтабличные правила)
 
-## Нестандартные решения
-1. **Составной внешний ключ `fk_order_client_addr` в таблице `order`:** вместо двух независимых внешних ключей на `client` и `address` добавлена связь `(client_id, address_id) -> client_address(client_id, address_id)`. Это исключает ситуацию, когда в заказ подставляется чужой адрес доставки (BR-7.4).
-2. **Частичный уникальный индекс `unq_payment_one_success` в `payment`:** обычный `UNIQUE(order_id)` заблокировал бы повторную оплату после ошибки шлюза, а полное отсутствие уникальности позволило бы оплатить заказ дважды. Индекс с условием `WHERE status = 'успех'` решает оба требования BR-8.1.
-3. **Разделение ФИО курьера на три поля (`last_name`, `first_name`, `middle_name`):** исходное поле `FIO` из концептуальной модели приведено к первой нормальной форме, чтобы обеспечить атомарность данных и упростить поиск по фамилии.
+| Триггер | Назначение | BR |
+|---|---|---|
+| `trg_order_structure_rest` | Блюдо позиции должно принадлежать ресторану заказа | BR-7.3 |
+| `trg_payment_amount` | Сумма платежа = `total_amount` заказа | BR-8.4 |
+| `trg_review_entity` | Отзыв только на блюдо/ресторан/заказ из данного заказа | BR-9.1, BR-9.2 |
+| `trg_rating_change` (FOOD-105) | Пересчёт рейтинга блюда и ресторана при изменении отзывов | BR-9.* |
+
+## Ловушки (из шаблона)
+
+### Ловушка 1: `payment`
+Добавлены: `payment_type`, `amount`, `transaction_id`, `payment_timestamp`, `status`.  
+Тип оплаты хранится в `payment` (BR-8.2), потому что одна попытка оплаты имеет один способ.
+
+### Ловушка 2: `order.address_id`
+Решено составным FK `(client_id, address_id) → client_address`. Это гарантирует принадлежность адреса клиенту на уровне БД (BR-7.4).
+
+### Ловушка 3: `order_structure`
+Решено триггером `trg_order_structure_rest` (BR-7.3). CHECK недостаточен, т.к. нужно сравнение с другой таблицей.
+
+### Ловушка 4: `review` (полиморфизм)
+Оставлен полиморфный `entity_id` + `entity_type`. Валидность проверяется триггером `trg_review_entity`. Нормализация в три таблицы усложнила бы запросы без выигрыша (BR-9.1).
